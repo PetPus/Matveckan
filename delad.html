@@ -443,7 +443,7 @@ var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return me
  set:function(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},
  del:function(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
 var KEY='matveckan.shared.v1';
-var APP_VERSION='58-delad';
+var APP_VERSION='59-delad';
 var ALLDAYS=[['mon','Måndag'],['tue','Tisdag'],['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag']];
 var CYC=['mon','tue','wed','thu','fri','sat','sun'];
 var DAYS=[['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag'],['mon','Måndag'],['tue','Tisdag']];
@@ -1139,10 +1139,16 @@ function addDaysIso(d,n){var x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);
 function daysBetween(a,b){return Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/86400000)}
 function dowKey(d){return CYC[(new Date(d+'T12:00:00').getDay()+6)%7]}
 function rotWeeks(){return S.weeks.slice().sort(function(a,b){return a.n-b.n})}
-/* vilken rotationsvecka ett datum hör till, räknat från ankaret (vecka X börjar datum Y) */
+/* "vecka X börjar datum Y" – varje val gäller från sitt datum, dagarna före behåller sin vecka */
+function anchorList(){
+  if(!S.anchors&&S.anchor){S.anchors=[S.anchor];delete S.anchor}
+  return S.anchors||[];
+}
+/* vilken rotationsvecka ett datum hör till */
 function rotWeekFor(d){
   var ws=rotWeeks();if(!ws.length)return null;
-  var a=S.anchor;if(!a)return ws[0].n;
+  var A=anchorList(),a=A[0];if(!a)return ws[0].n;
+  for(var q=0;q<A.length;q++)if(A[q].date<=d)a=A[q];
   var ai=0;for(var i=0;i<ws.length;i++)if(ws[i].n===a.week)ai=i;
   var diff=Math.floor(daysBetween(a.date,d)/7);
   return ws[((ai+diff)%ws.length+ws.length)%ws.length].n;
@@ -1161,6 +1167,15 @@ function periodList(){
   for(var o=0;o<S.period.days;o++){var x=slotFor(addDaysIso(S.period.start,o));x.off=o;x.rel=Math.floor(o/7)+1;out.push(x)}
   return out;
 }
+/* Laga: börjar perioden längre fram visas dagarna fram till dess först, så att det som är kvar går att laga */
+function cookList(){
+  var L=periodList();if(!S.period)return L;
+  var t=iso(new Date());
+  if(t>=S.period.start)return L;
+  var n=daysBetween(t,S.period.start),pre=[];
+  for(var o=0;o<n;o++){var x=slotFor(addDaysIso(t,o));x.off=o-n;x.rel=0;x.pre=true;pre.push(x)}
+  return pre.concat(L);
+}
 function cycleStartOnOrBefore(d){var c=S.startDay||'thu';for(var i=0;i<7&&dowKey(d)!==c;i++)d=addDaysIso(d,-1);return d}
 function nextDow(dow,from){var d=from||iso(new Date());for(var i=0;i<7&&dowKey(d)!==dow;i++)d=addDaysIso(d,1);return d}
 function shortDate(d){var x=new Date(d+'T12:00:00');return x.getDate()+'/'+(x.getMonth()+1)}
@@ -1173,13 +1188,19 @@ function rollPeriod(){
   S.period={start:nextDow(pf.dow,t),days:pf.days};S.periodStart=S.period.start;
   resetPeriod();S.cookDate=null;save();
 }
-function periodSheet(){
-  var pf=S.periodPref||{dow:dowKey(S.period.start),days:S.period.days},st=S.period.start;
+function periodSheet(next){
+  var pf=S.periodPref||{dow:dowKey(S.period.start),days:S.period.days},st=S.period.start,len=S.period.days;
+  if(next){
+    /* förslag: rotationens nästa veckostart efter idag */
+    st=nextDow(S.startDay||'thu',addDaysIso(iso(new Date()),1));len=pf.days;
+  }
   var dowOpts=ALLDAYS.map(function(d){return '<option value="'+d[0]+'"'+(d[0]===dowKey(st)?' selected':'')+'>'+d[1]+'</option>'}).join('');
   var lenOpts='';
-  for(var n=1;n<=28;n++){var e=addDaysIso(st,n-1);lenOpts+='<option value="'+n+'"'+(n===S.period.days?' selected':'')+'>'+n+' dagar · slutar '+dowShort(e)+' '+shortDate(e)+'</option>'}
-  sheetOpen('<h2>Inköpsperiod</h2>'+
-    '<div class="tiny" style="margin:-6px 0 14px">De dagar inköpslistan, Laga och kompletteringen gäller. Rätterna hämtas ur rotationen för just de datumen.</div>'+
+  for(var n=1;n<=28;n++){var e=addDaysIso(st,n-1);lenOpts+='<option value="'+n+'"'+(n===len?' selected':'')+'>'+n+' dagar · slutar '+dowShort(e)+' '+shortDate(e)+'</option>'}
+  sheetOpen('<h2>'+(next?'Nästa inköpsperiod':'Inköpsperiod')+'</h2>'+
+    '<div class="tiny" style="margin:-6px 0 14px">'+(next?
+      'Inköpslistan byter till den här perioden direkt, så att du kan handla i förväg. Laga visar dagarna fram till dess som vanligt, med det som är lagat kvar.':
+      'De dagar inköpslistan, Laga och kompletteringen gäller. Rätterna hämtas ur rotationen för just de datumen.')+'</div>'+
     '<div class="row" style="gap:8px"><div class="field grow"><label>Första dagen</label><select id="pp_dow" onchange="ppDow(this.value)">'+dowOpts+'</select></div>'+
     '<div class="field grow"><label>Datum</label><input type="date" id="pp_d" value="'+st+'" onchange="ppDate(this.value)"></div></div>'+
     '<div class="field"><label>Längd</label><select id="pp_n">'+lenOpts+'</select></div>'+
@@ -1196,11 +1217,20 @@ function ppRefresh(st){
 }
 function savePeriod(){
   var st=document.getElementById('pp_d').value||S.period.start,n=parseInt(document.getElementById('pp_n').value,10)||S.period.days;
+  /* lagade rätter fram till den nya periodens start får ligga kvar */
+  var t=iso(new Date()),keep={};
+  for(var o=0;o<daysBetween(t,st);o++){var x=slotFor(addDaysIso(t,o)),pre=x.wn+'|'+x.day+'|';
+    for(var k in S.cooked)if(k.indexOf(pre)===0)keep[k]=S.cooked[k]}
   S.period={start:st,days:n};S.periodStart=st;S.periodPref={dow:dowKey(st),days:n};
-  resetPeriod();S.cookDate=null;gotoToday();save();sheetClose();render();
+  resetPeriod();for(var kk in keep)S.cooked[kk]=keep[kk];
+  S.cookDate=null;gotoToday();save();sheetClose();render();
   toast('Perioden '+dowShort(st)+' '+shortDate(st)+' – '+dowShort(periodEnd())+' '+shortDate(periodEnd()));
 }
-function setAnchor(n,d){S.anchor={week:n,date:d};save();sheetClose();render();toast('Vecka '+n+' börjar '+prettyDate(d))}
+function setAnchor(n,d){
+  var A=anchorList().filter(function(a){return a.date<d});
+  A.push({week:n,date:d});S.anchors=A.slice(-20);
+  save();sheetClose();render();toast('Vecka '+n+' börjar '+prettyDate(d)+' – dagarna före är oförändrade');
+}
 function anchorOpts(n){
   var d=cycleStartOnOrBefore(iso(new Date())),h='';
   for(var i=-1;i<8;i++){var x=addDaysIso(d,i*7);h+='<option value="'+x+'"'+(rotWeekFor(x)===n?' selected':'')+'>'+prettyDate(x)+'</option>'}
@@ -1253,13 +1283,13 @@ function cookWeekNo(){
   var c=cookSlot();return c?c.wn:(rotWeeks()[0]||{}).n;
 }
 function cookSlot(){
-  var L=periodList();if(!L.length)return null;
+  var L=cookList();if(!L.length)return null;
   for(var i=0;i<L.length;i++)if(L[i].date===S.cookDate)return L[i];
   return L[0];
 }
 function todayKey(){return ['sun','mon','tue','wed','thu','fri','sat'][new Date().getDay()]}
 function gotoToday(){
-  var L=periodList();if(!L.length)return;
+  var L=cookList();if(!L.length)return;
   var t=iso(new Date()),i=0;
   for(var k=0;k<L.length;k++)if(L[k].date===t)i=k;
   if(t>L[L.length-1].date)i=L.length-1;
@@ -1406,7 +1436,7 @@ function render(){
   var subtitle='';
   if(current==='plan'){renderPlan();subtitle=SUBS[sub]+(sub==='week'?' · '+actLabel():'')}
   else if(current==='shop'){renderShop();subtitle='Butiksordning · '+actLabel()}
-  else if(current==='cook'){renderCook();var cs=cookSlot();subtitle=cs?dowShort(cs.date)+' '+shortDate(cs.date)+' · vecka '+cs.rel+' av perioden':''}
+  else if(current==='cook'){renderCook();var cs=cookSlot();subtitle=cs?dowShort(cs.date)+' '+shortDate(cs.date)+(cs.pre?' · före nästa inköpsperiod':' · vecka '+cs.rel+' av perioden'):''}
   else{renderMore();subtitle='Data och underhåll'}
   document.getElementById('hdrsub').textContent=subtitle;
   syncFab();syncRail();
@@ -1556,8 +1586,10 @@ function planWeeks(){
   var t0=iso(new Date()),nowWk=rotWeekFor(t0);
   h+='<div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="row">'+
      '<span class="grow"><b>Inköpsperiod '+periodText()+'</b>'+
-     '<div class="tiny" style="margin-top:3px">Rätterna kommer från '+actLabel()+'.</div></span>'+
+     '<div class="tiny" style="margin-top:3px">Rätterna kommer från '+actLabel()+'.'+
+     (t0<S.period.start?' Börjar om '+daysBetween(t0,S.period.start)+(daysBetween(t0,S.period.start)===1?' dag':' dagar')+' &ndash; Laga visar dagarna fram till dess.':'')+'</div></span>'+
      '<button class="mv" onclick="periodSheet()">Ändra</button></div>'+
+     (t0>=S.period.start?'<button class="btn quiet wide" style="margin-top:10px" onclick="periodSheet(true)">Handla för nästa period</button>':'')+
      '<div class="tiny" style="margin-top:8px">Rotationen: idag är det vecka '+nowWk+'. Veckorna går '+DAYS[0][1].toLowerCase()+' till '+DAYS[6][1].toLowerCase()+' och fortsätter i kalenderordning.</div>'+
      '<div class="tiny" style="margin-top:6px">Tryck på en vecka för att välja när den ska börja, kopiera eller tömma den. '+
      'Tryck på en rätt för att flytta, ändra eller ta bort, och på <b>×N</b> för att se var den återkommer.</div></div>';
@@ -3244,19 +3276,19 @@ function delStanding(shop,id){
 
 /* ---------------- LAGA ---------------- */
 function renderCook(){
-  var L=periodList(),cur=cookSlot(),h='';
+  var L=cookList(),cur=cookSlot(),h='';
   if(!cur){document.getElementById('v-cook').innerHTML='<div class="empty">Ingen inköpsperiod vald.</div>';return}
   S.cookDate=cur.date;S.cookWeek=cur.wn;S.cookDay=cur.day;
   var day=cur.day,dishes=dayDishes(cur.wn,day),today=iso(new Date()),rels={};
   L.forEach(function(x){(rels[x.rel]=rels[x.rel]||[]).push(x)});
-  var nrel=Object.keys(rels).length;
-  if(nrel>1){
+  var rk=Object.keys(rels).map(Number).sort(function(a,b){return a-b});
+  if(rk.length>1){
     h+='<div class="chips" style="margin-bottom:11px">';
-    for(var r=1;r<=nrel;r++){
+    rk.forEach(function(r){
       var a=rels[r][0].date,b=rels[r][rels[r].length-1].date;
-      h+='<button class="chip'+(r===cur.rel?' on':'')+'" onclick="setCookDate(\''+a+'\')">Vecka '+r+
+      h+='<button class="chip'+(r===cur.rel?' on':'')+'" onclick="setCookDate(\''+a+'\')">'+(r===0?'Nu':'Vecka '+r)+
          ' <span style="opacity:.7">'+shortDate(a)+(a!==b?'–'+shortDate(b):'')+'</span></button>';
-    }
+    });
     h+='</div>';
   }
   var CD=rels[cur.rel];
@@ -3307,9 +3339,9 @@ function renderCook(){
     '<div class="card" style="padding:14px;white-space:pre-wrap;line-height:1.55">'+esc(r.howto)+'</div>';
   document.getElementById('v-cook').innerHTML=h;
 }
-function setDay(d){var c=cookSlot();var L=periodList().filter(function(x){return c&&x.rel===c.rel&&x.day===d});if(L[0])setCookDate(L[0].date)}
+function setDay(d){var c=cookSlot();var L=cookList().filter(function(x){return c&&x.rel===c.rel&&x.day===d});if(L[0])setCookDate(L[0].date)}
 function setCookDate(d){S.cookDate=d;S.cookTab=0;save();var y=window.scrollY;render();window.scrollTo(0,y)}
-function setCookWeek(n){var L=periodList().filter(function(x){return x.wn===n});if(L[0])setCookDate(L[0].date)}
+function setCookWeek(n){var L=cookList().filter(function(x){return x.wn===n});if(L[0])setCookDate(L[0].date)}
 function setTab(i){S.cookTab=i;save();var y=window.scrollY;render();window.scrollTo(0,y)}
 function port(i,d){
   var dish=dayDishes(cookWeekNo(),S.cookDay)[i];
@@ -3366,7 +3398,7 @@ function setPeriod(st){
   /* byter rotationsveckans första dag – ankaret flyttas till samma vecka med den nya startdagen */
   if(!st)return;
   S.startDay=st;S.endDay=CYC[(CYC.indexOf(st)+6)%7];
-  if(S.anchor)S.anchor.date=cycleStartOnOrBefore(S.anchor.date);
+  anchorList().forEach(function(a){a.date=cycleStartOnOrBefore(a.date)});
   rebuildDays();save();render();toast('Rotationens veckor börjar på '+labelOf(st).toLowerCase());
 }
 function daysSinceBackup(){
