@@ -443,7 +443,7 @@ var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return me
  set:function(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},
  del:function(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
 var KEY='matveckan.shared.v1';
-var APP_VERSION='60-delad';
+var APP_VERSION='61-delad';
 var ALLDAYS=[['mon','Måndag'],['tue','Tisdag'],['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag']];
 var CYC=['mon','tue','wed','thu','fri','sat','sun'];
 var DAYS=[['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag'],['mon','Måndag'],['tue','Tisdag']];
@@ -1387,10 +1387,16 @@ function lateKind(it){
   if(S.later[it.key]===false)return false;
   return autoLater(it);
 }
-/* dagen varan flyttas över till butikslistan: samma dag som påminnelsen */
+/* dagen varan flyttas över till butikslistan: färskvaror så fort de håller fram till sista dagen de behövs,
+   övriga samma dag som påminnelsen (påminnelsen styrs fortfarande av inställningen) */
 function laterDue(it){
   if(!S.period||it.off==null)return '';
-  var d=addDaysIso(S.period.start,it.off-remindDays()),at=(S.laterAt||{})[String(it.key).replace(/~(sen\d*|kvar)$/,'')];
+  var day=it.off-remindDays();
+  if(isFresh(it.n)){
+    var last=(it.uses||[]).reduce(function(a,u){return Math.max(a,u.off)},it.off);
+    day=Math.min(it.off,last-(freshDays(it.n)-1));
+  }
+  var d=addDaysIso(S.period.start,day),at=(S.laterAt||{})[String(it.key).replace(/~(sen\d*|kvar)$/,'')];
   if(S.later[it.key]===true&&at){var a=addDaysIso(at,1);if(a>d)d=a}
   return d;
 }
@@ -2980,7 +2986,7 @@ function laterBlock(g,storeOrder){
   all.sort(function(a,b){return (a.off-b.off)||bySv(a,b)});
   var h='<div id="later"></div><div class="anch" id="sec-later"></div><div class="sec-title stick s-later"><span>Komplettering &middot; handlas senare</span>'+
     '<button onclick="remindSheet()">Påminnelser</button></div>'+
-    '<div class="tiny" style="margin:-4px 0 8px">Färskvaror som behövs senare än de håller. De flyttas till sin butikslista '+remindDaysText()+' de behövs.</div>'+
+    '<div class="tiny" style="margin:-4px 0 8px">Färskvaror som behövs senare än de håller. De flyttas till sin butikslista så fort de håller fram till dagen de behövs.</div>'+
     '<div class="card"><ul class="slist">';
   all.forEach(function(it){
     window._rows=window._rows||{};window._rows[it.key]=it;
@@ -2991,7 +2997,7 @@ function laterBlock(g,storeOrder){
        (qtyOf(it)!=null?'<span class="qty">'+fmtQ(qtyOf(it))+' '+esc(unitOf(it))+'</span>':'')+
        '<span class="pill late">behövs '+offsetLabel(it.off)+'</span>'+
        (it.rounds>1?'<span class="pill">omgång '+it.round+' av '+it.rounds+'</span>':'')+
-       '<div class="src">'+esc(it._s)+(it.src?' &middot; '+esc(it.src):'')+'</div></span>'+
+       '<div class="src">'+esc(it._s)+' &middot; till listan '+dowShort(laterDue(it))+' '+shortDate(laterDue(it))+(it.src?' &middot; '+esc(it.src):'')+'</div></span>'+
        '<button class="mv" onclick="setLater(\''+q1(it.key)+'\',false)">handla nu</button></li>';
   });
   return h+'</ul></div>';
