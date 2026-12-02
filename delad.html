@@ -443,7 +443,7 @@ var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return me
  set:function(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},
  del:function(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
 var KEY='matveckan.shared.v1';
-var APP_VERSION='59-delad';
+var APP_VERSION='60-delad';
 var ALLDAYS=[['mon','Måndag'],['tue','Tisdag'],['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag']];
 var CYC=['mon','tue','wed','thu','fri','sat','sun'];
 var DAYS=[['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag'],['mon','Måndag'],['tue','Tisdag']];
@@ -1186,7 +1186,7 @@ function rollPeriod(){
   var t=iso(new Date());if(t<=periodEnd())return;
   var pf=S.periodPref||{dow:dowKey(S.period.start),days:S.period.days};
   S.period={start:nextDow(pf.dow,t),days:pf.days};S.periodStart=S.period.start;
-  resetPeriod();S.cookDate=null;save();
+  resetPeriod();S.carry=[];S.cookDate=null;save();
 }
 function periodSheet(next){
   var pf=S.periodPref||{dow:dowKey(S.period.start),days:S.period.days},st=S.period.start,len=S.period.days;
@@ -1197,14 +1197,14 @@ function periodSheet(next){
   var dowOpts=ALLDAYS.map(function(d){return '<option value="'+d[0]+'"'+(d[0]===dowKey(st)?' selected':'')+'>'+d[1]+'</option>'}).join('');
   var lenOpts='';
   for(var n=1;n<=28;n++){var e=addDaysIso(st,n-1);lenOpts+='<option value="'+n+'"'+(n===len?' selected':'')+'>'+n+' dagar · slutar '+dowShort(e)+' '+shortDate(e)+'</option>'}
-  sheetOpen('<h2>'+(next?'Nästa inköpsperiod':'Inköpsperiod')+'</h2>'+
+  sheetOpen('<h2>'+(next?'Aktivera nästa period':'Inköpsperiod')+'</h2>'+
     '<div class="tiny" style="margin:-6px 0 14px">'+(next?
-      'Inköpslistan byter till den här perioden direkt, så att du kan handla i förväg. Laga visar dagarna fram till dess som vanligt, med det som är lagat kvar.':
+      'Inköpslistan byter till den här perioden direkt, så att du kan handla i förväg. Laga visar dagarna fram till dess som vanligt, med det som är lagat kvar. Kompletteringsvaror som inte är handlade för de dagarna följer med.':
       'De dagar inköpslistan, Laga och kompletteringen gäller. Rätterna hämtas ur rotationen för just de datumen.')+'</div>'+
     '<div class="row" style="gap:8px"><div class="field grow"><label>Första dagen</label><select id="pp_dow" onchange="ppDow(this.value)">'+dowOpts+'</select></div>'+
     '<div class="field grow"><label>Datum</label><input type="date" id="pp_d" value="'+st+'" onchange="ppDate(this.value)"></div></div>'+
     '<div class="field"><label>Längd</label><select id="pp_n">'+lenOpts+'</select></div>'+
-    '<button class="btn wide" onclick="savePeriod()">Spara</button>'+
+    '<button class="btn wide" onclick="savePeriod()">'+(next?'Aktivera':'Spara')+'</button>'+
     '<div class="tiny" style="margin-top:9px">När perioden är slut börjar nästa av sig själv på närmaste '+
     labelOf(pf.dow).toLowerCase()+', med samma längd.</div>');
 }
@@ -1218,11 +1218,23 @@ function ppRefresh(st){
 function savePeriod(){
   var st=document.getElementById('pp_d').value||S.period.start,n=parseInt(document.getElementById('pp_n').value,10)||S.period.days;
   /* lagade rätter fram till den nya periodens start får ligga kvar */
-  var t=iso(new Date()),keep={};
+  var t=iso(new Date()),keep={},carry=[];
+  if(st>t){
+    var g0=groups();
+    [framRows(g0),willysRows(g0),otherRows(g0)].forEach(function(L){
+      splitLater(L,true).late.forEach(function(it){
+        if(isOn(it))return;
+        (it.uses||[]).forEach(function(u){
+          var d=addDaysIso(S.period.start,u.off);
+          if(d>=t&&d<st)carry.push({n:it.n,u:it.u||'',q:u.q,date:d,r:u.r,meal:u.meal,text:u.text||''});
+        });
+      });
+    });
+  }
   for(var o=0;o<daysBetween(t,st);o++){var x=slotFor(addDaysIso(t,o)),pre=x.wn+'|'+x.day+'|';
     for(var k in S.cooked)if(k.indexOf(pre)===0)keep[k]=S.cooked[k]}
   S.period={start:st,days:n};S.periodStart=st;S.periodPref={dow:dowKey(st),days:n};
-  resetPeriod();for(var kk in keep)S.cooked[kk]=keep[kk];
+  resetPeriod();for(var kk in keep)S.cooked[kk]=keep[kk];S.carry=carry;
   S.cookDate=null;gotoToday();save();sheetClose();render();
   toast('Perioden '+dowShort(st)+' '+shortDate(st)+' – '+dowShort(periodEnd())+' '+shortDate(periodEnd()));
 }
@@ -1328,7 +1340,7 @@ function offsetLabel(off){
   /* datum och vecka räknat från periodens första dag – inte rotationens veckonummer */
   if(!S.period||off==null)return '';
   var d=addDaysIso(S.period.start,off);
-  return dowShort(d)+' '+shortDate(d)+' · v'+(Math.floor(off/7)+1);
+  return dowShort(d)+' '+shortDate(d)+(off<0?'':' · v'+(Math.floor(off/7)+1));
 }
 var FRESH=['sallad','gurka','tomat','avokado','banan','melon','broccoli','blomkål','paprika','zucchini',
  'aubergine','svamp','morot','purjo','spenat','basilika','persilja','dill','koriander','gräslök','kruka',
@@ -1367,13 +1379,28 @@ function bumpFreshDays(n,d){
 }
 /* flaggas när varan behövs senare än den håller */
 function autoLater(it){return !!(it.fresh&&it.off>=freshDays(it.n)-1)}
-function isLater(it){
+/* komplettering till sin natur – oavsett om det är dags att handla den */
+function lateKind(it){
   if(it.forceLate)return true;
   if(it.forceNow)return false;
   if(S.later[it.key]===true)return true;
   if(S.later[it.key]===false)return false;
   return autoLater(it);
 }
+/* dagen varan flyttas över till butikslistan: samma dag som påminnelsen */
+function laterDue(it){
+  if(!S.period||it.off==null)return '';
+  var d=addDaysIso(S.period.start,it.off-remindDays()),at=(S.laterAt||{})[String(it.key).replace(/~(sen\d*|kvar)$/,'')];
+  if(S.later[it.key]===true&&at){var a=addDaysIso(at,1);if(a>d)d=a}
+  return d;
+}
+function isLater(it,all){
+  if(!lateKind(it))return false;
+  if(all)return true;
+  return iso(new Date())<laterDue(it);
+}
+/* låg i kompletteringen men är nu dags att handla */
+function wasLater(it){return !!(it.auto&&lateKind(it)&&!isLater(it))}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function q1(s){return String(s).replace(/'/g,"\\'")}
 function dayName(k){for(var i=0;i<DAYS.length;i++)if(DAYS[i][0]===k)return DAYS[i][1];return k}
@@ -1589,7 +1616,7 @@ function planWeeks(){
      '<div class="tiny" style="margin-top:3px">Rätterna kommer från '+actLabel()+'.'+
      (t0<S.period.start?' Börjar om '+daysBetween(t0,S.period.start)+(daysBetween(t0,S.period.start)===1?' dag':' dagar')+' &ndash; Laga visar dagarna fram till dess.':'')+'</div></span>'+
      '<button class="mv" onclick="periodSheet()">Ändra</button></div>'+
-     (t0>=S.period.start?'<button class="btn quiet wide" style="margin-top:10px" onclick="periodSheet(true)">Handla för nästa period</button>':'')+
+     (t0>=S.period.start?'<button class="btn wide" style="margin-top:10px" onclick="periodSheet(true)">Aktivera nästa period</button>':'')+
      '<div class="tiny" style="margin-top:8px">Rotationen: idag är det vecka '+nowWk+'. Veckorna går '+DAYS[0][1].toLowerCase()+' till '+DAYS[6][1].toLowerCase()+' och fortsätter i kalenderordning.</div>'+
      '<div class="tiny" style="margin-top:6px">Tryck på en vecka för att välja när den ska börja, kopiera eller tömma den. '+
      'Tryck på en rätt för att flytta, ändra eller ta bort, och på <b>×N</b> för att se var den återkommer.</div></div>';
@@ -1713,7 +1740,7 @@ function stepWeek(d){
 /* ny period: bockar, "finns hemma" och kompletteringsval gäller bara den period de gjordes i.
    Butiksvalen ligger kvar – en vara du fördelat en gång behöver inte fördelas igen. */
 function resetPeriod(){
-  S.checked={};S.later={};S.cooked={};S.tmpMove={};S.snooze={};
+  S.checked={};S.later={};S.laterAt={};S.cooked={};S.tmpMove={};S.snooze={};
   for(var k in S.approved)if(S.approved[k]===false)delete S.approved[k];
 }
 function nextStartDate(){
@@ -2239,8 +2266,23 @@ function groups(){
     for(var e in extra)it[e]=extra[e];
     return it;
   }
+  /* kvar från förra perioden: komplettering till dagarna innan den här perioden börjar */
+  var t0=iso(new Date());
+  (S.carry||[]).forEach(function(c){
+    if(!S.period||c.date<t0||c.date>=S.period.start)return;
+    var key=(c.n+'|'+c.u).toLowerCase(),off=daysBetween(S.period.start,c.date);
+    if(!map[key])map[key]={key:key,n:c.n,u:c.u,q:null,src:[],off:off};
+    (map[key].uses=map[key].uses||[]).push({r:c.r,q:c.q,u:c.u,off:off,meal:c.meal||'middag',text:c.text||'',carry:true});
+  });
   for(k in map){
-    var m=map[k],a=S.approved[k],uses=m.uses||[],items=[];
+    var m=map[k],a=S.approved[k],uses=(m.uses||[]).filter(function(x){return !x.carry}),items=[],
+        carried=(m.uses||[]).filter(function(x){return x.carry});
+    if(carried.length)items.push(mkItem(k+'~kvar',m,carried,{forceLate:true,carry:true}));
+    if(!uses.length){
+      items.forEach(function(it){var aa=a===undefined?shopFor(m.n):a;
+        if(aa==='fram')fram.push(it);else if(aa==='other')other.push(it);else if(aa===false)skipped.push(it);else willys.push(it)});
+      continue;
+    }
     if(a===undefined)a=shopFor(m.n)||undefined;
     /* färskvara som behövs både tidigt och sent: dela upp mängden */
     var fd=freshDays(m.n),lim=fd-1,early=uses.filter(function(x){return x.off<lim}),
@@ -2378,7 +2420,7 @@ function mergeByName(list){
   var seen={},out=[];
   list.forEach(function(it){
     /* sen del av en delad färskvara får aldrig slås ihop med huvudlistans rad */
-    var k=normName(it.n)+(it.lateSplit?'~'+it.key:''),prev=seen[k];
+    var k=normName(it.n)+((it.lateSplit||it.carry)?'~'+it.key:''),prev=seen[k];
     if(!prev){seen[k]=it;if(it.parts)it.parts=it.parts.slice();out.push(it);return}
     /* samma vara två gånger: behåll raden, slå ihop mängd och receptmärkning */
     if(it.parts)prev.parts=(prev.parts||[]).concat(it.parts);
@@ -2576,6 +2618,7 @@ function itemRow(it,shop,storeOrder){
     '<span class="grow txt"><span class="nmrow">'+
       '<b class="nmt"'+(storeOrder&&!edit?' onclick="rowSheet(\''+q1(it.key)+'\',\''+shop+'\')"':'')+'>'+esc(it.n)+'</b>'+
       (bt?'<b class="buy'+(userChanged(it)?' mine':'')+'">'+esc(bt)+'</b>':'')+'</span>'+
+    (!edit&&wasLater(it)?'<span class="pill late">komplettering &middot; behövs '+offsetLabel(it.off)+'</span>':'')+
     (edit&&isFresh(it.n)?'<span class="pill late">färsk '+freshDays(it.n)+' d</span>':'')+
     (edit&&isThaw(it.n)?'<span class="pill thaw">tinas</span>':'')+
     (edit&&storeOrder&&!it.movedFrom&&ordIdx(shop,it.n)>=1e6?'<span class="pill none">ingen plats</span>':'')+
@@ -2602,9 +2645,9 @@ function itemRow(it,shop,storeOrder){
       : '')+
 '</li>';
 }
-function splitLater(list){
+function splitLater(list,all){
   var now=[],late=[];
-  list.forEach(function(it){(it.auto&&isLater(it)?late:now).push(it)});
+  list.forEach(function(it){(it.auto&&isLater(it,all)?late:now).push(it)});
   return{now:now,late:late};
 }
 var ALFA='ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖ'.split('');
@@ -2764,9 +2807,9 @@ function iso(d){
 }
 function stamp(d){return iso(d).replace(/-/g,'')}
 function remindList(){
-  var g=groups(),all=splitLater(framRows(g)).late.map(function(it){it._s='Fram';return it})
-    .concat(splitLater(willysRows(g)).late.map(function(it){it._s='Willys';return it}))
-    .concat(splitLater(otherRows(g)).late.map(function(it){it._s=storeOf(it.n);return it}));
+  var g=groups(),all=splitLater(framRows(g),true).late.map(function(it){it._s='Fram';return it})
+    .concat(splitLater(willysRows(g),true).late.map(function(it){it._s='Willys';return it}))
+    .concat(splitLater(otherRows(g),true).late.map(function(it){it._s=storeOf(it.n);return it}));
   var base=new Date((S.period?S.period.start:iso(nextStart()))+'T12:00:00'),by={},out=[];
   all=all.filter(function(it){return !isOn(it)});   /* redan handlat: ingen påminnelse */
   all.forEach(function(it){
@@ -2937,7 +2980,7 @@ function laterBlock(g,storeOrder){
   all.sort(function(a,b){return (a.off-b.off)||bySv(a,b)});
   var h='<div id="later"></div><div class="anch" id="sec-later"></div><div class="sec-title stick s-later"><span>Komplettering &middot; handlas senare</span>'+
     '<button onclick="remindSheet()">Påminnelser</button></div>'+
-    '<div class="tiny" style="margin:-4px 0 8px">Färskvaror som behövs senare än de håller.</div>'+
+    '<div class="tiny" style="margin:-4px 0 8px">Färskvaror som behövs senare än de håller. De flyttas till sin butikslista '+remindDaysText()+' de behövs.</div>'+
     '<div class="card"><ul class="slist">';
   all.forEach(function(it){
     window._rows=window._rows||{};window._rows[it.key]=it;
@@ -2946,7 +2989,7 @@ function laterBlock(g,storeOrder){
        '<svg viewBox="0 0 24 24"><path d="M4 12l6 6L20 6"/></svg></button>'+
        '<span class="grow txt"><b style="font-weight:600">'+esc(it.n)+'</b> '+
        (qtyOf(it)!=null?'<span class="qty">'+fmtQ(qtyOf(it))+' '+esc(unitOf(it))+'</span>':'')+
-       '<span class="pill late">'+offsetLabel(it.off)+'</span>'+
+       '<span class="pill late">behövs '+offsetLabel(it.off)+'</span>'+
        (it.rounds>1?'<span class="pill">omgång '+it.round+' av '+it.rounds+'</span>':'')+
        '<div class="src">'+esc(it._s)+(it.src?' &middot; '+esc(it.src):'')+'</div></span>'+
        '<button class="mv" onclick="setLater(\''+q1(it.key)+'\',false)">handla nu</button></li>';
@@ -2997,8 +3040,17 @@ function planShop(){
 }
 
 /* handla (butiksordning) */
+function periodBar(){
+  if(!S.period)return '';
+  var t=iso(new Date()),fut=t<S.period.start;
+  return '<div class="card" style="padding:12px 14px;margin-bottom:14px"><div class="row" style="gap:8px">'+
+    '<span class="grow tiny">Handlar för <b>'+periodText()+'</b>'+
+    (fut?'<br>Börjar om '+daysBetween(t,S.period.start)+(daysBetween(t,S.period.start)===1?' dag':' dagar')+'. Laga visar dagarna fram till dess.':'')+'</span>'+
+    (fut?'<button class="mv" onclick="periodSheet()">Ändra</button>':'<button class="mv hint" onclick="periodSheet(true)">Aktivera nästa</button>')+
+    '</div></div>';
+}
 function renderShop(){
-  var g=groups(),h='';
+  var g=groups(),h=periodBar();
   if(S.editing)h+='<div class="tiny" style="margin-bottom:12px">Redigeringsläge: skriv ett nummer för att flytta varan dit, '+
      '1 är överst. Pilarna flyttar ett steg. <b>ändra</b> ger namn, butik, färskmärkning och sammanslagning.</div>';
   h+=backupBanner();
@@ -3053,8 +3105,8 @@ function checkAll(){
   framRows(g).concat(willysRows(g)).concat(otherRows(g)).forEach(function(it){S.checked[it.key]=true});
   save();render();toast('Allt avbockat');
 }
-function setLater(k,v){k=String(k).replace(/~sen\d*$/,'');S.later[k]=v;save();render();toast(v?'Flyttad till komplettering':'Flyttad till veckans inköp')}
-function approve(k,shop,name){k=String(k).replace(/~sen\d*$/,'');S.approved[k]=shop;if(shop&&name)setShop(name,shop);save();render()}
+function setLater(k,v){k=String(k).replace(/~(sen\d*|kvar)$/,'');S.later[k]=v;S.laterAt=S.laterAt||{};if(v)S.laterAt[k]=iso(new Date());else delete S.laterAt[k];save();render();toast(v?'Flyttad till komplettering':'Flyttad till veckans inköp')}
+function approve(k,shop,name){k=String(k).replace(/~(sen\d*|kvar)$/,'');S.approved[k]=shop;if(shop&&name)setShop(name,shop);save();render()}
 function approveAll(){groups().pending.forEach(function(it){S.approved[it.key]=it.hint||'fram'});
   save();render();toast('Fördelade – kolla att butikerna stämmer')}
 function unskip(){groups().skipped.forEach(function(it){delete S.approved[it.key]});save();render();toast('Tillbaka till fördelning')}
@@ -3214,7 +3266,7 @@ function doRemove(key,shop){
     e.kind='manual';e.obj=S.extra[j];e.checked=S.checked[key];
     S.extra.splice(j,1);
   }else{
-    e.kind='recipe';e.base=String(key).replace(/~sen\d*$/,'');e.prev=S.approved[e.base];
+    e.kind='recipe';e.base=String(key).replace(/~(sen\d*|kvar)$/,'');e.prev=S.approved[e.base];
     S.approved[e.base]=false;
   }
   delete S.checked[key];delete S.qty[key];

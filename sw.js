@@ -1,5 +1,5 @@
 /* Matveckan – cachen först, uppdatering på begäran. */
-var CACHE='matveckan-59';
+var CACHE='matveckan-60';
 var FILES=['./','./index.html','./delad.html'];
 
 self.addEventListener('install',function(e){
