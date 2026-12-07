@@ -385,6 +385,7 @@ li.flash{animation:flash 1.6s ease}
   border-radius:12px;padding:6px}
 .ov td.act{background:#fff;border-color:var(--t2)}
 .ov td.tmp{box-shadow:inset 0 0 0 2px var(--blush)}
+.ov td.out{background:transparent;border:0;box-shadow:none}
 .ovd{display:block;width:100%;text-align:left;font-size:12px;line-height:1.3;font-weight:600;color:var(--ink);
   padding:6px 7px;margin-bottom:4px;border-radius:8px;background:rgba(255,255,255,.95);border:1px solid var(--hair)}
 .ovd i{display:block;font-style:normal;font-size:10px;font-weight:800;color:var(--tdeep)}
@@ -443,7 +444,7 @@ var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return me
  set:function(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},
  del:function(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
 var KEY='matveckan.v8';
-var APP_VERSION='61';
+var APP_VERSION='62';
 var ALLDAYS=[['mon','Måndag'],['tue','Tisdag'],['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag']];
 var CYC=['mon','tue','wed','thu','fri','sat','sun'];
 var DAYS=[['wed','Onsdag'],['thu','Torsdag'],['fri','Fredag'],['sat','Lördag'],['sun','Söndag'],['mon','Måndag'],['tue','Tisdag']];
@@ -914,6 +915,76 @@ function migratePeriodModel(){
   S.periodPref={dow:'wed',days:16};
   S.periodStamp=PERIOD_STAMP;save();
 }
+var FRIDA_STAMP='fridas-5-veckor-2026-12';
+/* vardagarna måndag–torsdag i hennes fem veckor, med appens receptnamn */
+var FRIDA_ROWS=[[1,'mon','Falafel med rotsaker'],[1,'tue','Morotssoppa'],[1,'wed','Lasagne'],[1,'thu','Torskrygg med kokt potatis och skirat smör'],
+ [2,'mon','Asiatiska kycklingbiffar med gurksallad'],[2,'tue','Risotto'],[2,'wed','Köttbullar med vitkålsmos'],[2,'thu','Pasta carbonara'],
+ [3,'mon','Pytt i panna'],[3,'tue','Auberginegratäng'],[3,'wed','Köttfärssås med pasta'],[3,'thu','Saffransfisksoppa'],
+ [4,'mon','Ostpannkaka'],[4,'tue','Gulasch'],[4,'wed','Kyckling i gul curry med blomkålsris'],[4,'thu','Laxpasta'],
+ [5,'mon','Korv med klyftpotatis'],[5,'tue','Nachotallrik'],[5,'wed','Biffar med potatis och tzatziki'],[5,'thu','Sydfransk fisksoppa']];
+function migrateFrida5(){
+  if(S.fridaStamp===FRIDA_STAMP)return;
+  var t=iso(new Date()),W1='2026-12-07',START='2026-12-09';
+  var find=function(n){return S.recipes.filter(function(x){return x.name.toLowerCase()===n.toLowerCase()})[0]};
+  var byName=function(n){var r=find(n);if(!r){r={id:uid(),name:n,type:'middag',types:['middag'],bas:4,ing:[]};S.recipes.push(r)}return r};
+  var old=rotWeeks();
+  /* 1. dagarna fram till onsdag behåller det ni redan handlat till */
+  if(!S.special&&t<START&&daysBetween(t,START)<=7){
+    var bridge=[];
+    for(var d=t;d<START;d=addDaysIso(d,1)){var sl=slotFor(d);bridge.push({list:JSON.parse(JSON.stringify(dayDishes(sl.wn,sl.day))),pre:sl.wn+'|'+sl.day+'|'})}
+    S.special={name:'Förra planen',start:t,days:bridge.length,weeks:[]};S.specialWeeks=[];ensureSpecialWeeks();
+    var SD=specialDays();
+    bridge.forEach(function(b,i){
+      var wn=S.special.weeks[Math.floor(i/7)],day=SD[i%7][0];wk(wn).days[day]=b.list;
+      for(var k in S.cooked)if(k.indexOf(b.pre)===0)S.cooked[wn+'|'+day+'|'+k.slice(b.pre.length)]=S.cooked[k];
+    });
+  }
+  /* 2. vecka 6–8 sparas som mall */
+  var rest=old.filter(function(w){return w.n>5});
+  if(rest.length){S.savedPlans=S.savedPlans||[];
+    S.savedPlans.push({id:uid(),name:'Vecka '+rest[0].n+'–'+rest[rest.length-1].n+' (tidigare rotation)',days:rest.length*7,
+      weeks:rest.map(function(w){return JSON.parse(JSON.stringify(w.days))})})}
+  /* 3. helgerna: hämtas ur veckorna som har pizza respektive tacos på fredagen */
+  var fri=function(n){var r=find(n);return r&&old.filter(function(w){return (w.days.fri||[]).some(function(x){return x.recipeId===r.id})})[0]};
+  var srcs=[fri('Pizza (dubbel sats)')||old[0],fri('Tacos')||old[1]];
+  S.helgWeeks=srcs.map(function(w,i){var days=emptyWeek();
+    HELG_DAYS.forEach(function(k){days[k]=JSON.parse(JSON.stringify((w&&w.days[k])||[])).map(function(x){x.id=uid();return x})});
+    return{n:HELG_BASE+1+i,days:days}});
+  /* 4. fasta inslag måndag–torsdag: samma rätt samma dag i alla veckor */
+  var staples={};
+  ['mon','tue','wed','thu'].forEach(function(k){
+    ((old[0]&&old[0].days[k])||[]).forEach(function(x){
+      if(!x.meal||x.meal==='middag'||x.meal==='lunch'||x.text)return;
+      if(old.every(function(w){return (w.days[k]||[]).some(function(y){return y.recipeId===x.recipeId&&y.meal===x.meal&&!y.text})}))
+        (staples[k]=staples[k]||[]).push({recipeId:x.recipeId,portions:x.portions,meal:x.meal});
+    });
+  });
+  var was=function(rid){var o=null;old.some(function(w){for(var k in w.days)if((w.days[k]||[]).some(function(x){if(x.recipeId===rid&&(!x.meal||x.meal==='middag')){o=x;return true}}))return true});return o};
+  /* 5. hennes fem vardagsveckor */
+  var weeks=[];
+  for(var n=1;n<=5;n++){
+    var w={n:n,days:emptyWeek()};
+    FRIDA_ROWS.filter(function(r){return r[0]===n}).forEach(function(r){
+      var rc=byName(r[2]),o=was(rc.id);
+      w.days[r[1]].push({id:uid(),recipeId:rc.id,portions:o?o.portions:4,meal:'middag',text:'',matlada:o?!!o.matlada:true});
+    });
+    for(var k in staples)staples[k].forEach(function(x){w.days[k].push({id:uid(),recipeId:x.recipeId,portions:x.portions,meal:x.meal,text:'',matlada:false})});
+    weeks.push(w);
+  }
+  S.weeks=weeks;S.temp={};S.editWeek=1;
+  S.startDay='mon';S.endDay='sun';
+  S.anchors=[{week:1,date:W1}];
+  S.helgAnchors=[{week:HELG_BASE+2,date:W1}];
+  /* 6. köpebröd till sopporna */
+  ['Morotssoppa','Grön ärtsoppa','Potatissoppa'].forEach(function(nm){var r=find(nm);if(!r)return;
+    ['Bröd Leväjn','Glutenfritt bröd mörkt'].forEach(function(b){
+      if(!r.ing.some(function(g){return g.n.toLowerCase()===b.toLowerCase()}))r.ing.push(I(1,'',b))})});
+  /* 7. kycklingbiffarna: beskrivningen följer ingredienslistan */
+  var kb=find('Asiatiska kycklingbiffar med gurksallad');
+  if(kb&&kb.howto)kb.howto=kb.howto.replace('Koka äggnudlarna (eller ris)','Koka risnudlarna');
+  rebuildDays();
+  S.fridaStamp=FRIDA_STAMP;save();
+}
 var ORDER_STAMP='butiksordning-2026-09-29b';
 function applyNewOrder(){
   if(S.orderStamp===ORDER_STAMP)return;
@@ -925,12 +996,35 @@ function applyNewOrder(){
 function rec(id){for(var i=0;i<S.recipes.length;i++)if(S.recipes[i].id===id)return S.recipes[i];return null}
 function wk(n){
   for(var i=0;i<S.weeks.length;i++)if(S.weeks[i].n===n)return S.weeks[i];
+  var hw=S.helgWeeks||[];for(var h=0;h<hw.length;h++)if(hw[h].n===n)return hw[h];
   var sp=S.specialWeeks||[];for(var j=0;j<sp.length;j++)if(sp[j].n===n)return sp[j];
   return null;
 }
 /* ---- specialperiod: egna veckor utanför rotationen ---- */
 var SPECIAL_BASE=1000;
 function isSpecialWk(n){return n>=SPECIAL_BASE}
+/* ---- helger: egen cykel som växlar varannan vecka, oberoende av vardagsveckorna ---- */
+var HELG_BASE=900,HELG_DAYS=['fri','sat','sun'];
+function isHelgWk(n){return n>HELG_BASE&&n<SPECIAL_BASE}
+function helgWeeks(){return (S.helgWeeks||[]).slice().sort(function(a,b){return a.n-b.n})}
+function helgOn(){return !!(S.helgWeeks&&S.helgWeeks.length)}
+function isHelgDay(k){return HELG_DAYS.indexOf(k)>-1}
+function mondayOf(d){for(var i=0;i<7&&dowKey(d)!=='mon';i++)d=addDaysIso(d,-1);return d}
+/* en cykel av veckor styrd av "vecka X börjar datum Y" */
+function cycleFor(ws,A,d){
+  if(!ws.length)return null;
+  var a=A[0];if(!a)return ws[0].n;
+  for(var q=0;q<A.length;q++)if(A[q].date<=d)a=A[q];
+  var ai=0;for(var i=0;i<ws.length;i++)if(ws[i].n===a.week)ai=i;
+  var diff=Math.floor(daysBetween(a.date,d)/7);
+  return ws[((ai+diff)%ws.length+ws.length)%ws.length].n;
+}
+function helgWeekFor(d){return cycleFor(helgWeeks(),S.helgAnchors||[],d)}
+function setHelgAnchor(n,d){
+  var A=(S.helgAnchors||[]).filter(function(a){return a.date<d});
+  A.push({week:n,date:d});S.helgAnchors=A.slice(-20);
+  save();sheetClose();render();toast(weekName(n)+' blir helgen '+shortDate(addDaysIso(d,4))+' – helgerna före är oförändrade');
+}
 /* ---- kalender: rotationen löper i kalenderordning, inköpsperioden är ett datum + antal dagar ---- */
 function addDaysIso(d,n){var x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return iso(x)}
 function daysBetween(a,b){return Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/86400000)}
@@ -942,21 +1036,18 @@ function anchorList(){
   return S.anchors||[];
 }
 /* vilken rotationsvecka ett datum hör till */
-function rotWeekFor(d){
-  var ws=rotWeeks();if(!ws.length)return null;
-  var A=anchorList(),a=A[0];if(!a)return ws[0].n;
-  for(var q=0;q<A.length;q++)if(A[q].date<=d)a=A[q];
-  var ai=0;for(var i=0;i<ws.length;i++)if(ws[i].n===a.week)ai=i;
-  var diff=Math.floor(daysBetween(a.date,d)/7);
-  return ws[((ai+diff)%ws.length+ws.length)%ws.length].n;
-}
+function rotWeekFor(d){return cycleFor(rotWeeks(),anchorList(),d)}
 function specialSlot(d){
   var sp=S.special;if(!sp)return null;
   var off=daysBetween(sp.start,d);if(off<0||off>=sp.days)return null;
   return {wn:sp.weeks[Math.floor(off/7)],day:specialDays()[off%7][0],special:true};
 }
 /* en kalenderdag: specialperioden om den gäller, annars rotationen */
-function slotFor(d){var x=specialSlot(d)||{wn:rotWeekFor(d),day:dowKey(d)};x.date=d;return x}
+function slotFor(d){
+  var x=specialSlot(d);
+  if(!x){var k=dowKey(d);x={wn:(helgOn()&&isHelgDay(k))?helgWeekFor(d):rotWeekFor(d),day:k}}
+  x.date=d;return x;
+}
 function periodEnd(){return addDaysIso(S.period.start,S.period.days-1)}
 /* inköpsperiodens dagar i ordning: datum, rotationsvecka, veckodag, dag nr och vecka i perioden */
 function periodList(){
@@ -1047,11 +1138,12 @@ function anchorOpts(n){
 }
 function specialActive(){return !!(S.special&&S.special.active)}
 function weekName(n){
+  if(isHelgWk(n))return 'Helg '+(n-HELG_BASE);
   if(!isSpecialWk(n))return 'Vecka '+n;
   var nm=(S.special&&S.special.name)||'Special',cnt=(S.special&&S.special.weeks||[]).length;
   return cnt>1?nm+' '+(n-SPECIAL_BASE+1):nm;
 }
-function wkShort(n){return isSpecialWk(n)?'S'+(n-SPECIAL_BASE+1):'v'+n}
+function wkShort(n){return isSpecialWk(n)?'S'+(n-SPECIAL_BASE+1):isHelgWk(n)?'H'+(n-HELG_BASE):'v'+n}
 /* sju dagar från specialperiodens första veckodag */
 function specialDays(){
   if(!S.special)return [];
@@ -1083,8 +1175,11 @@ function actWeeks(){
 function isActive(n){return periodList().some(function(x){return x.wn===n})}
 function actLabel(){
   var seen=[];periodList().forEach(function(x){if(seen.indexOf(x.wn)<0)seen.push(x.wn)});
-  var sp=seen.filter(isSpecialWk),st=seen.filter(function(n){return !isSpecialWk(n)}),parts=[];
-  if(st.length)parts.push('vecka '+(st.length>1?st.slice(0,-1).join(', ')+' och '+st[st.length-1]:st[0]));
+  var and=function(L){return L.length>1?L.slice(0,-1).join(', ')+' och '+L[L.length-1]:String(L[0])};
+  var sp=seen.filter(isSpecialWk),hg=seen.filter(isHelgWk).sort(),
+      st=seen.filter(function(n){return !isSpecialWk(n)&&!isHelgWk(n)}),parts=[];
+  if(st.length)parts.push('vecka '+and(st));
+  if(hg.length)parts.push('helg '+and(hg.map(function(n){return n-HELG_BASE})));
   if(sp.length)parts.push(S.special?S.special.name:'specialperioden');
   return parts.join(' + ')||'–';
 }
@@ -1290,7 +1385,7 @@ function dishKey(x){return x.text?'t:'+x.text.toLowerCase():'r:'+x.recipeId}
 /* hur ofta varje rätt förekommer i rotationen, och en egen färg för dem som återkommer */
 function recurrence(){
   var cnt={},order=[],col={},ci=0;
-  S.weeks.forEach(function(w){DAYS.forEach(function(d){dayDishes(w.n,d[0]).forEach(function(x){
+  S.weeks.concat(S.helgWeeks||[]).forEach(function(w){DAYS.forEach(function(d){dayDishes(w.n,d[0]).forEach(function(x){
     var k=dishKey(x);if(!cnt[k]){cnt[k]=0;order.push(k)}cnt[k]++;
   })})});
   order.forEach(function(k){if(cnt[k]>1)col[k]=REC_COLORS[(ci++)%REC_COLORS.length]});
@@ -1322,6 +1417,10 @@ function createSpecial(name,start,days,src){
     var all=S.weeks.slice().sort(function(a,b){return a.n-b.n}),n=parseInt(src.slice(4),10),i=0;
     for(var k=0;k<all.length;k++)if(all[k].n===n)i=k;
     S.specialWeeks.forEach(function(sw,j){sw.days=cloneDays(all[(i+j)%all.length].days)});
+    if(helgOn()){var SD=specialDays();S.specialWeeks.forEach(function(sw,j){SD.forEach(function(d,idx){
+      if(!isHelgDay(d[0]))return;var hw=wk(helgWeekFor(addDaysIso(start,j*7+idx)));
+      if(hw)sw.days[d[0]]=cloneDays({x:hw.days[d[0]]||[]}).x;
+    })})}
   }else if(src&&src.indexOf('tpl:')===0){
     var t=(S.savedPlans||[]).filter(function(x){return x.id===src.slice(4)})[0];
     if(t)S.specialWeeks.forEach(function(sw,j){if(t.weeks[j])sw.days=cloneDays(t.weeks[j])});
@@ -1411,7 +1510,7 @@ function specialBlock(){
   return h+'</tbody></table></div><div class="sec-title" style="margin-top:22px">Standardveckor</div>';
 }
 function planWeeks(){
-  var weeks=S.weeks.slice().sort(function(a,b){return a.n-b.n}),rc=recurrence(),hl=window._hl||null,h='';
+  var weeks=rotWeeks().concat(helgWeeks()),rc=recurrence(),hl=window._hl||null,h='';
   var t0=iso(new Date()),nowWk=rotWeekFor(t0);
   h+='<div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="row">'+
      '<span class="grow"><b>Inköpsperiod '+periodText()+'</b>'+
@@ -1419,7 +1518,8 @@ function planWeeks(){
      (t0<S.period.start?' Börjar om '+daysBetween(t0,S.period.start)+(daysBetween(t0,S.period.start)===1?' dag':' dagar')+' &ndash; Laga visar dagarna fram till dess.':'')+'</div></span>'+
      '<button class="mv" onclick="periodSheet()">Ändra</button></div>'+
      (t0>=S.period.start?'<button class="btn wide" style="margin-top:10px" onclick="periodSheet(true)">Aktivera nästa period</button>':'')+
-     '<div class="tiny" style="margin-top:8px">Rotationen: idag är det vecka '+nowWk+'. Veckorna går '+DAYS[0][1].toLowerCase()+' till '+DAYS[6][1].toLowerCase()+' och fortsätter i kalenderordning.</div>'+
+     '<div class="tiny" style="margin-top:8px">'+(helgOn()?helgInfo(t0,nowWk):
+       'Rotationen: idag är det vecka '+nowWk+'. Veckorna går '+DAYS[0][1].toLowerCase()+' till '+DAYS[6][1].toLowerCase()+' och fortsätter i kalenderordning.')+'</div>'+
      '<div class="tiny" style="margin-top:6px">Tryck på en vecka för att välja när den ska börja, kopiera eller tömma den. '+
      'Tryck på en rätt för att flytta, ändra eller ta bort, och på <b>×N</b> för att se var den återkommer.</div></div>';
   h=specialBlock()+h;
@@ -1430,13 +1530,14 @@ function planWeeks(){
      (hl?'<button class="btn grow" onclick="toggleHl(null)">Visa alla rätter</button>':'')+'</div>';
   h+='<div class="ovwrap" id="ovwrap" onscroll="window._ovx=this.scrollLeft"><table class="ov"><thead><tr><th></th>';
   weeks.forEach(function(w){
-    h+='<th class="'+(isActive(w.n)?'act':'')+'"><button onclick="weekSheet('+w.n+')">Vecka '+w.n+
+    h+='<th class="'+(isActive(w.n)?'act':'')+'"><button onclick="weekSheet('+w.n+')">'+esc(weekName(w.n))+
        '<span>'+(isActive(w.n)?'aktiv':dishCount(w)+' rätter')+' &#9662;</span></button></th>';
   });
   h+='</tr></thead><tbody>';
   DAYS.forEach(function(d){
     h+='<tr><th>'+d[1].slice(0,3)+'</th>';
     weeks.forEach(function(w){
+      if(helgOn()&&isHelgWk(w.n)!==isHelgDay(d[0])){h+='<td class="out"></td>';return}
       var list=dayDishes(w.n,d[0]),tmp=isTemp(w.n,d[0]);
       h+='<td class="'+(isActive(w.n)?'act ':'')+(tmp?'tmp':'')+'">';
       list.forEach(function(x,i){
@@ -1458,9 +1559,28 @@ function planWeeks(){
   h+='</tbody></table></div>';
   return h;
 }
+function helgInfo(t0,nowWk){
+  var f=t0;for(var i=0;i<7&&!isHelgDay(dowKey(f));i++)f=addDaysIso(f,1);
+  return 'Vardagarna: idag är det vecka '+nowWk+', veckorna går måndag till torsdag och fortsätter i kalenderordning. '+
+    'Helgerna växlar för sig varannan vecka – '+(t0===f||isHelgDay(dowKey(t0))?'den här helgen':'helgen '+shortDate(f)+'–'+shortDate(addDaysIso(f,2)))+
+    ' är '+weekName(helgWeekFor(f)).toLowerCase()+'.';
+}
 /* allt som rör en hel vecka, samlat på ett ställe */
 function weekSheet(n){
   var w=wk(n);if(!w)return;
+  if(isHelgWk(n)){
+    var m=mondayOf(iso(new Date())),opts='';
+    for(var i=-1;i<8;i++){var x=addDaysIso(m,i*7),f=addDaysIso(x,4);
+      opts+='<option value="'+x+'"'+(helgWeekFor(f)===n?' selected':'')+'>Helgen '+shortDate(f)+'–'+shortDate(addDaysIso(f,2))+'</option>'}
+    sheetOpen('<h2>'+weekName(n)+'</h2><div class="tiny" style="margin:-6px 0 14px">'+dishCount(w)+' rätter &middot; '+
+      'helgerna växlar varannan vecka, oberoende av vardagsveckorna</div>'+
+      '<div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="tiny" style="margin-bottom:7px">Låt '+weekName(n).toLowerCase()+' bli</div>'+
+      '<div class="row" style="gap:8px"><select id="an_h" class="grow">'+opts+'</select>'+
+      '<button class="btn" onclick="setHelgAnchor('+n+',document.getElementById(\'an_h\').value)">Välj</button></div>'+
+      '<div class="tiny" style="margin-top:7px">Den andra helgen följer veckan efter.</div></div>'+
+      '<button class="btn quiet wide" onclick="sheetClose();clearWeek('+n+')">Töm helgen</button>');
+    return;
+  }
   var nxt='';for(var i=0;i<60;i++){var d=addDaysIso(iso(new Date()),i);if(dowKey(d)===(S.startDay||'thu')&&rotWeekFor(d)===n){nxt=d;break}}
   var h='<h2>Vecka '+n+'</h2><div class="tiny" style="margin:-6px 0 14px">'+dishCount(w)+' rätter'+
     (isActive(n)?' &middot; ingår i inköpsperioden':'')+(nxt?' &middot; börjar nästa gång '+prettyDate(nxt):'')+'</div>';
@@ -1604,7 +1724,7 @@ function addWeek(){
   S.weeks.push({n:n,days:emptyWeek()});S.editWeek=n;save();render();toast('Vecka '+n+' skapad');
 }
 function clearWeek(n){
-  if(!confirm('Töm vecka '+n+'?'))return;
+  if(!confirm('Töm '+weekName(n).toLowerCase()+'?'))return;
   var w=wk(n);if(!w)return;
   w.days=emptyWeek();if(isActive(n)){resetPeriod()}
   save();render();
@@ -1710,12 +1830,12 @@ function dayOrderAll(){
 /* var i rotationen en rätt redan ligger, t.ex. ["Ons v1","Fre v3"] */
 function placements(rid){
   var out=[],seen={};
-  S.weeks.slice().sort(function(a,b){return a.n-b.n}).forEach(function(w){
+  rotWeeks().concat(helgWeeks()).forEach(function(w){
     dayOrderAll().forEach(function(k){
       var list=S.temp[tkey(w.n,k)]||w.days[k]||[];
       list.forEach(function(x){
         if(x.recipeId!==rid)return;
-        var lab=labelOf(k).slice(0,3)+' v'+w.n;
+        var lab=labelOf(k).slice(0,3)+' '+wkShort(w.n);
         if(!seen[lab]){seen[lab]=1;out.push(lab)}
       });
     });
@@ -1738,7 +1858,7 @@ function mealOpts(sel){
     return '<option value="'+m[0]+'"'+(m[0]===(sel||'middag')?' selected':'')+'>'+m[1]+'</option>';
   }).join('');
 }
-function weekOpts(sel){return S.weeks.concat(S.specialWeeks||[]).map(function(w){
+function weekOpts(sel){return rotWeeks().concat(helgWeeks(),S.specialWeeks||[]).map(function(w){
   return '<option value="'+w.n+'"'+(w.n===sel?' selected':'')+'>'+esc(weekName(w.n))+'</option>'}).join('')}
 function dayOpts(sel){return DAYS.map(function(d){
   return '<option value="'+d[0]+'"'+(d[0]===sel?' selected':'')+'>'+d[1]+'</option>'}).join('')}
@@ -1763,7 +1883,7 @@ function applyEdit(wn,day,i){
   if(nw!==wn||nd!==day){
     if(!d.id)d.id=uid();
     window._pa={kind:'move',wn:wn,day:day,id:d.id,dish:clone(d),nw:nw,nd:nd,props:props};
-    scopeAsk('Flytta '+esc(dishName(d)),'Från '+dayName(day)+' vecka '+wn+' till '+dayName(nd)+' vecka '+nw+'.');
+    scopeAsk('Flytta '+esc(dishName(d)),'Från '+dayName(day)+' '+weekName(wn).toLowerCase()+' till '+dayName(nd)+' '+weekName(nw).toLowerCase()+'.');
     return;
   }
   for(var k in props)d[k]=props[k];
@@ -1773,7 +1893,7 @@ function delDish(wn,day,i){
   var d=dayDishes(wn,day)[i];if(!d)return;
   if(!d.id){d.id=uid();save()}
   window._pa={kind:'del',wn:wn,day:day,id:d.id};
-  scopeAsk('Ta bort '+esc(dishName(d)),dayName(day)+' i vecka '+wn+'.');
+  scopeAsk('Ta bort '+esc(dishName(d)),dayName(day)+' i '+weekName(wn).toLowerCase()+'.');
 }
 
 /* ---------------- recept ---------------- */
@@ -1947,8 +2067,8 @@ function saveRecipe(id){
 function delRecipe(id){
   if(!confirm('Ta bort receptet? Det försvinner ur alla veckor.'))return;
   S.recipes=S.recipes.filter(function(r){return r.id!==id});
-  S.weeks.forEach(function(w){DAYS.forEach(function(d){
-    w.days[d[0]]=w.days[d[0]].filter(function(x){return x.recipeId!==id})})});
+  S.weeks.concat(S.helgWeeks||[]).forEach(function(w){DAYS.forEach(function(d){
+    w.days[d[0]]=(w.days[d[0]]||[]).filter(function(x){return x.recipeId!==id})})});
   save();sheetClose();render();toast('Borttagen');
 }
 function refreshNames(){
@@ -3207,7 +3327,7 @@ function renderMore(){
   document.getElementById('v-more').innerHTML=
    '<div class="card" style="padding:15px;margin-bottom:14px">'+
    '<div class="row"><span class="grow">Recept</span><b>'+S.recipes.length+'</b></div>'+
-   '<div class="row" style="margin-top:7px"><span class="grow">Veckor i rotationen</span><b>'+S.weeks.length+'</b></div>'+
+   '<div class="row" style="margin-top:7px"><span class="grow">Veckor i rotationen</span><b>'+S.weeks.length+(helgOn()?' + '+S.helgWeeks.length+' helger':'')+'</b></div>'+
    '<div class="row" style="margin-top:7px"><span class="grow">Inköpsperiod</span><b>'+periodText()+'</b></div>'+
    '<div class="row" style="margin-top:7px"><span class="grow">Fram-listan</span><b>'+S.framList.length+'</b></div>'+
    '<div class="row" style="margin-top:7px"><span class="grow">Willys grundlista</span><b>'+S.grund.length+'</b></div>'+
@@ -3431,6 +3551,7 @@ migrateSaffron();
 migratePartnerPlan();
 migrateNoSalmon();
 migratePeriodModel();
+migrateFrida5();
 autoSpecial();
 rollPeriod();
 rebuildDays();
